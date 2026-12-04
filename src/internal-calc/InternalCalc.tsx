@@ -17,7 +17,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CITIES, MINIMUM_VISIT_PRICE, cityPriceLabel, type CityCoefficients, type CityId } from "../../supabase/functions/_shared/pricing";
+import { MINIMUM_VISIT_PRICE, cityPriceLabel, unknownCity, type CityCoefficients, type CityId, type DirectoryCity } from "../../supabase/functions/_shared/pricing";
 import { ADVERTISING_CHANNELS, INTAKE_CHANNELS, hasAcquisitionChannels, validateAcquisitionChannels } from "../../supabase/functions/_shared/acquisition";
 import PricingSettings from "./PricingSettings";
 import ManagerAccess from "./ManagerAccess";
@@ -32,6 +32,7 @@ import {
   createCalendarEvent,
   loadPricing,
   loadCityCoefficients,
+  loadCityDirectory,
   type PricingConfig,
 } from "./managerApi";
 
@@ -286,13 +287,44 @@ function ManagerCalculator({ pin }: { pin: string }) {
   const [showPricingSettings, setShowPricingSettings] = useState(false);
   const [pricingReload, setPricingReload] = useState(0);
   const [cityCoefficients, setCityCoefficients] = useState<CityCoefficients>({});
+  const [directory, setDirectory] = useState<DirectoryCity[]>([]);
+  const [directoryError, setDirectoryError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    let loading = false;
+    const refresh = async () => {
+      if (loading || document.hidden) return;
+      loading = true;
+      try {
+        const towns = await loadCityDirectory(pin);
+        if (active) {
+          setDirectory(towns);
+          setDirectoryError(false);
+        }
+      } catch {
+        if (active) setDirectoryError(true);
+      } finally {
+        loading = false;
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [pin]);
   useEffect(() => {
     let cancelled = false;
     loadCityCoefficients(pin).then((result) => { if (!cancelled) setCityCoefficients(result); }).catch(() => {});
     return () => { cancelled = true; };
   }, [pin, pricingReload]);
   const [loadedCityId, setLoadedCityId] = useState<CityId | null>(null);
-  const [cityId, setCityId] = useState<(typeof CITIES)[number]["id"]>("unknown");
+  const [cityId, setCityId] = useState<CityId>("unknown");
   const [type, setType] = useState<CleaningType>("general");
   const [area, setArea] = useState(0);
   const [dirt, setDirt] = useState(1);
@@ -397,8 +429,10 @@ function ManagerCalculator({ pin }: { pin: string }) {
   }, [pin, cityId, pricingReload]);
   const pricesLoading = pricingSource === "loading" || loadedCityId !== cityId;
 
-  const city = CITIES.find((item) => item.id === cityId)!;
+  const selectedCity = directory.find(item => item.id === cityId);
+  const city = selectedCity ?? unknownCity;
   const isUnknownCity = cityId === "unknown";
+  const cityBlocked = !directory.length || directoryError || (!isUnknownCity && !selectedCity?.acceptsOrders);
   const setClientValue = (key: keyof typeof client, value: string) => setClient((current) => ({ ...current, [key]: value }));
   const updateCounter = (setter: React.Dispatch<React.SetStateAction<CounterState>>, id: string, value: number) => {
     setter((current) => ({ ...current, [id]: Math.max(0, value) }));
@@ -505,7 +539,7 @@ function ManagerCalculator({ pin }: { pin: string }) {
   const channelsReady = hasAcquisitionChannels(client);
   const directChannel = client.advertisingChannel === "Яндекс Директ";
   const needsConversionPhone = directChannel && !isUnknownCity &&
-    cityId !== "abkhazia" && cityId !== "voronezh" && cityId !== "saratov-engels" &&
+    cityId !== "abkhazia" && cityId !== "voronezh" && cityId !== "saratov" &&
     !/^\+79\d{9}$/.test(client.phone);
   const clientRows = [
     `Город: ${city.label}`,
@@ -542,7 +576,7 @@ function ManagerCalculator({ pin }: { pin: string }) {
     window.setTimeout(() => setBrigadierCopied(false), 2200);
   };
 
-  const calendarReady = !isUnknownCity && channelsReady && calculation.lines.length > 0 && Boolean(client.date && client.time && client.name && client.phone && client.address);
+  const calendarReady = !cityBlocked && !isUnknownCity && channelsReady && calculation.lines.length > 0 && Boolean(client.date && client.time && client.name && client.phone && client.address);
   const sendToCalendar = async () => {
     if (isUnknownCity || !calendarReady || calendarBusy) return;
     setCalendarStatus("sending");
@@ -574,7 +608,7 @@ function ManagerCalculator({ pin }: { pin: string }) {
   };
 
   const sendPriceInquiry = async () => {
-    if (calendarBusy || !channelsReady) return;
+    if (cityBlocked || calendarBusy || !channelsReady) return;
     setPriceInquiryStatus("sending");
     setPriceInquiryMessage("");
     const slot = getCurrentCalendarSlot(city.timeZone);
@@ -618,7 +652,7 @@ function ManagerCalculator({ pin }: { pin: string }) {
 
   const sendFollowUp = async (details: FollowUpDetails) => {
     const channels = validateAcquisitionChannels(client);
-    if (isUnknownCity || pricesLoading || calendarBusy) throw new Error("Дождитесь завершения текущей операции и выберите город");
+    if (cityBlocked || isUnknownCity || pricesLoading || calendarBusy) throw new Error("Дождитесь завершения текущей операции и выберите город");
     const slot = followUpSlot(`${details.date}T${details.time}:00`, city.timeZone);
     setFollowUpStatus("sending");
     setFollowUpMessage("");
@@ -693,12 +727,14 @@ function ManagerCalculator({ pin }: { pin: string }) {
           <label className="mc-city">
             <MapPin size={16} aria-hidden="true" />
             <span className="mc-visually-hidden">Город</span>
-            <select value={cityId} onChange={(event) => setCityId(event.target.value as typeof cityId)}>
-              {CITIES.map((item) => <option key={item.id} value={item.id}>{cityPriceLabel(item, cityCoefficients)}</option>)}
+            <select value={cityId} onChange={(event) => setCityId(event.target.value)} disabled={directoryError || !directory.length}>
+              <option value="unknown">{unknownCity.label}</option>
+              {!isUnknownCity && !selectedCity?.acceptsOrders && <option value={cityId} disabled>{selectedCity?.label ?? "Город"} · не принимает заказы</option>}
+              {directory.filter(item => item.acceptsOrders).map(item => <option key={item.id} value={item.id}>{cityPriceLabel(item, cityCoefficients)}</option>)}
             </select>
             <ChevronDown size={16} aria-hidden="true" />
           </label>
-          <button type="button" className="mc-icon-button" aria-label="Настроить цены" title="Настроить цены" onClick={() => setShowPricingSettings(true)}><Settings size={20} /></button>
+          <button type="button" className="mc-icon-button" aria-label="Настроить цены" title="Настроить цены" disabled={!directory.some(item => item.id !== "unknown")} onClick={() => setShowPricingSettings(true)}><Settings size={20} /></button>
         </div>
         <nav className="mc-container mc-nav" aria-label="Разделы калькулятора">
           {SECTION_NAV.map((item) => (
@@ -870,13 +906,15 @@ function ManagerCalculator({ pin }: { pin: string }) {
                 {calendarStatus === "sending" ? "Добавляем…" : calendarStatus === "ok" ? "Добавлено в календарь" : "Отправить в Google Calendar"}
               </button>
               <div className="mc-actions-pair">
-                <button type="button" className="mc-btn mc-btn-amber" disabled={isUnknownCity || !channelsReady || pricesLoading || calendarBusy} onClick={() => setShowFollowUp(true)}><PhoneCall size={18} />На подтверждение</button>
-                <button type="button" className="mc-btn mc-btn-cream" disabled={!channelsReady || pricesLoading || calendarBusy} onClick={sendPriceInquiry}>
+                <button type="button" className="mc-btn mc-btn-amber" disabled={cityBlocked || isUnknownCity || !channelsReady || pricesLoading || calendarBusy} onClick={() => setShowFollowUp(true)}><PhoneCall size={18} />На подтверждение</button>
+                <button type="button" className="mc-btn mc-btn-cream" disabled={cityBlocked || !channelsReady || pricesLoading || calendarBusy} onClick={sendPriceInquiry}>
                   {priceInquiryStatus === "sending" ? <LoaderCircle className="spin" size={18} /> : priceInquiryStatus === "ok" ? <Check size={18} /> : <CircleDollarSign size={18} />}
                   {priceInquiryStatus === "sending" ? "Добавляем…" : priceInquiryStatus === "ok" ? "Добавлено: узнавали цену" : "Узнавали цену"}
                 </button>
               </div>
-              {isUnknownCity
+              {cityBlocked
+                ? <p className="mc-hint" role="status">{directoryError ? "Справочник городов временно недоступен." : !directory.length ? "Загружаем справочник городов…" : "Выбранный город не принимает заказы. Выберите другой город."}</p>
+                : isUnknownCity
                 ? <p className="mc-hint">Для города «Не определен» доступно только действие «Узнавали цену».</p>
                 : !calendarReady && calculation.lines.length > 0 && <p className="mc-hint">Для обычного события заполните дату, время, имя, телефон, адрес и оба канала. Для «Узнавали цену» обязательны только два канала.</p>}
               {!channelsReady && <p className="mc-hint">Выберите рекламный канал и канал поступления для отправки в календарь.</p>}
@@ -904,7 +942,7 @@ function ManagerCalculator({ pin }: { pin: string }) {
         <button type="button" tabIndex={sidebarInView ? -1 : 0} onClick={() => jumpTo("summary")}><Receipt size={18} />Смета{calculation.lines.length > 0 && <b>{calculation.lines.length}</b>}</button>
       </div>
 
-      {showPricingSettings && <PricingSettings pin={pin} initialCityId={cityId} onClose={() => setShowPricingSettings(false)} onSaved={() => setPricingReload((value) => value + 1)} coefficients={cityCoefficients} />}
+      {showPricingSettings && <PricingSettings pin={pin} initialCityId={cityId} cities={directory.filter(item => item.id !== "unknown")} onClose={() => setShowPricingSettings(false)} onSaved={() => setPricingReload((value) => value + 1)} coefficients={cityCoefficients} />}
       {showFollowUp && <FollowUpDialog cityLabel={city.label} timeZone={city.timeZone} onClose={() => setShowFollowUp(false)} onSend={sendFollowUp} />}
     </div>
   );

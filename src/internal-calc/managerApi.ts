@@ -1,4 +1,4 @@
-import { normalizePricing, type CityCoefficients, type CityId, type PricingConfig, type PricingSnapshot } from "../../supabase/functions/_shared/pricing";
+import { normalizePricing, type CityCoefficients, type CityId, type DirectoryCity, type PricingConfig, type PricingSnapshot } from "../../supabase/functions/_shared/pricing";
 import type { AcquisitionChannels } from "../../supabase/functions/_shared/acquisition";
 export type { PricingConfig } from "../../supabase/functions/_shared/pricing";
 
@@ -47,6 +47,7 @@ export async function loadPricing(pin: string, cityId: CityId): Promise<PricingC
 }
 
 export const loadCityCoefficients = (pin: string) => callManager<CityCoefficients>(pin, "pricing.coefficients");
+export const loadCityDirectory = (pin: string) => callManager<DirectoryCity[]>(pin, "cities.get");
 
 export const loadPricingSettings = (pin: string, cityId: CityId) =>
   callManager<PricingSnapshot>(pin, "pricing.settings.get", { cityId });

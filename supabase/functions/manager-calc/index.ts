@@ -1,4 +1,4 @@
-import { CITIES, cityPriceCoefficients, normalizePricing, validateCityId, validatePricing, validatePricingCityId, type CityId, type PricingSnapshot } from "../_shared/pricing.ts";
+import { cityPriceCoefficients, normalizePricing, unknownCity, validateCityId, validatePricing, validatePricingCityId, type CityId, type DirectoryCity, type PricingSnapshot } from "../_shared/pricing.ts";
 import { validateAcquisitionChannels, withAcquisitionChannels, type AcquisitionChannels } from "../_shared/acquisition.ts";
 import { appendCreationDate, assertCalendarActionAllowed, calendarEventOptions, type CalendarReminderPolicy } from "../_shared/calendar.ts";
 import { followUpSlot } from "../_shared/followUp.ts";
@@ -36,7 +36,7 @@ function corsHeaders(origin: string | null) {
 function response(origin: string | null, status: number, body: Record<string, unknown>) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...jsonHeaders, ...corsHeaders(origin) },
+    headers: { ...jsonHeaders, ...corsHeaders(origin), "cache-control": "no-store" },
   });
 }
 
@@ -107,18 +107,25 @@ function cleanText(value: unknown, maxLength: number) {
   return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
 }
 
-function validateCalendarPayload(value: unknown): CalendarPayload {
+const legacyCityIds = new Map([["volgograd-volzhsky", "volzhsky"], ["saratov-engels", "saratov"]]);
+const cityIdFor = (id: unknown) => typeof id === "string" ? legacyCityIds.get(id) ?? id : id;
+
+function validateCalendarPayload(value: unknown, directory: DirectoryCity[]): CalendarPayload {
   const payload = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const explicitCity = cleanText(payload.description, 12000).match(/^Город:[ \t]*(.+)$/mi)?.[1]?.trim();
+  const cityId = validateCityId(cityIdFor(payload.cityId
+    ?? directory.find(city => city.label.toLowerCase() === explicitCity?.toLowerCase())?.id ?? "unknown"), directory);
+  const city = directory.find(item => item.id === cityId)!;
   const result = {
     summary: cleanText(payload.summary, 180),
     description: cleanText(payload.description, 12000),
     location: cleanText(payload.location, 500),
     startDateTime: cleanText(payload.startDateTime, 30),
     endDateTime: cleanText(payload.endDateTime, 30),
-    timeZone: cleanText(payload.timeZone, 80),
+    timeZone: city.timeZone,
     // Older deployed clients did not send a policy; keep ordinary orders working during rollout.
     reminderPolicy: payload.reminderPolicy === undefined ? "order" : payload.reminderPolicy,
-    cityId: payload.cityId === undefined ? undefined : validateCityId(payload.cityId),
+    cityId,
     ...validateAcquisitionChannels(payload),
   };
   if (!result.summary || !result.description || !result.location || !result.startDateTime || !result.endDateTime || !result.timeZone) {
@@ -131,26 +138,40 @@ function validateCalendarPayload(value: unknown): CalendarPayload {
     throw new Error("Некорректный режим напоминаний");
   }
   assertCalendarActionAllowed(result.cityId, result.reminderPolicy);
+  if (city.id !== "unknown" && !city.acceptsOrders) {
+    throw new Error("Город сейчас не принимает заказы. Обновите список городов");
+  }
   if (result.reminderPolicy === "followUp") {
     if (!result.cityId) throw new Error("Выберите город для следующего контакта");
-    result.timeZone = CITIES.find((city) => city.id === result.cityId)!.timeZone;
     result.endDateTime = followUpSlot(result.startDateTime, result.timeZone).endDateTime;
   }
   return result;
 }
 
-function pricingConnection() {
+function serviceConnection(path = "manager_calc_pricing") {
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!supabaseUrl || !serviceRoleKey) throw new Error("Supabase не настроен");
   const headers: Record<string, string> = { apikey: serviceRoleKey };
   if (serviceRoleKey.startsWith("eyJ")) headers.authorization = `Bearer ${serviceRoleKey}`;
-  return { url: `${supabaseUrl}/rest/v1/manager_calc_pricing`, headers };
+  return { url: `${supabaseUrl}/rest/v1/${path}`, headers };
+}
+
+async function getCityDirectory(): Promise<DirectoryCity[]> {
+  const connection = serviceConnection("crm_city_directory");
+  const result = await fetch(`${connection.url}?select=id,name,timezone,effective_status,accepts_orders&order=name`, {
+    headers: connection.headers, signal: AbortSignal.timeout(6000),
+  });
+  if (!result.ok) throw new Error("Справочник городов временно недоступен");
+  const rows = await result.json() as { id: string; name: string; timezone: string; effective_status: string; accepts_orders: boolean }[];
+  return [unknownCity, ...rows.map(row => ({
+    id: row.id, label: row.name, timeZone: row.timezone, status: row.effective_status, acceptsOrders: row.accepts_orders,
+  }))];
 }
 
 async function readPricingRow(id: CityId | "default") {
-  const connection = pricingConnection();
-  const pricingResponse = await fetch(`${connection.url}?id=eq.${id}&select=data,updated_at&limit=1`, { headers: connection.headers });
+  const connection = serviceConnection();
+  const pricingResponse = await fetch(`${connection.url}?id=eq.${encodeURIComponent(id)}&select=data,updated_at&limit=1`, { headers: connection.headers });
   if (!pricingResponse.ok) throw new Error("Не удалось загрузить цены");
   const rows = await pricingResponse.json() as Array<{ data: unknown; updated_at: string }>;
   return rows[0] || null;
@@ -162,11 +183,11 @@ async function getPricing(cityId?: CityId) {
   return fallback ? normalizePricing(fallback.data) : null;
 }
 
-async function getCityCoefficients() {
-  const connection = pricingConnection();
+async function getCityCoefficients(cities: DirectoryCity[]) {
+  const connection = serviceConnection();
   const result = await fetch(`${connection.url}?select=id,data&limit=1000`, { headers: connection.headers });
   if (!result.ok) throw new Error("Не удалось загрузить коэффициенты городов");
-  return cityPriceCoefficients(await result.json());
+  return cityPriceCoefficients(await result.json(), cities);
 }
 
 async function getPricingSnapshot(cityId: CityId): Promise<PricingSnapshot> {
@@ -176,19 +197,19 @@ async function getPricingSnapshot(cityId: CityId): Promise<PricingSnapshot> {
   return { pricing: normalizePricing(fallback.data), updatedAt: row?.updated_at || null, inherited: !row };
 }
 
-async function savePricing(payload: Record<string, unknown>): Promise<PricingSnapshot> {
+async function savePricing(payload: Record<string, unknown>, directory: DirectoryCity[]): Promise<PricingSnapshot> {
   const expectedPin = Deno.env.get("PRICING_ADMIN_PIN");
   if (!expectedPin || payload.adminPin !== expectedPin) throw new Error("Неверный PIN сохранения тарифов");
-  const cityId = validatePricingCityId(payload.cityId);
+  const cityId = validatePricingCityId(cityIdFor(payload.cityId), directory);
   const pricing = validatePricing(payload.pricing);
   const revision = payload.expectedUpdatedAt;
   if (revision !== null && (typeof revision !== "string" || revision.length > 64 || !Number.isFinite(Date.parse(revision)))) {
     throw new Error("Загрузите тарифы заново перед сохранением");
   }
-  const connection = pricingConnection();
+  const connection = serviceConnection();
   const updatedAt = new Date().toISOString();
   // A conditional update or unique insert prevents overwriting another manager's changes.
-  const url = revision === null ? connection.url : `${connection.url}?id=eq.${cityId}&updated_at=eq.${encodeURIComponent(revision as string)}`;
+  const url = revision === null ? connection.url : `${connection.url}?id=eq.${encodeURIComponent(cityId)}&updated_at=eq.${encodeURIComponent(revision as string)}`;
   const savedResponse = await fetch(url, {
     method: revision === null ? "POST" : "PATCH",
     headers: { ...connection.headers, "content-type": "application/json", prefer: "return=representation" },
@@ -202,7 +223,7 @@ async function savePricing(payload: Record<string, unknown>): Promise<PricingSna
 }
 
 async function createGoogleCalendarEvent(payloadValue: unknown) {
-  const payload = validateCalendarPayload(payloadValue);
+  const payload = validateCalendarPayload(payloadValue, await getCityDirectory());
   const createdAt = new Date();
   const calendarId = Deno.env.get("GOOGLE_CALENDAR_ID");
   if (!calendarId) throw new Error("Календарь не настроен на сервере");
@@ -218,7 +239,7 @@ async function createGoogleCalendarEvent(payloadValue: unknown) {
       body: JSON.stringify({
         summary: payload.summary,
         description: appendCreationDate(withAcquisitionChannels(payload.description, payload), createdAt, payload.timeZone),
-        extendedProperties: { private: { source: "vershina-manager-calc", kind: payload.reminderPolicy, createdAt: createdAt.toISOString(), advertisingChannel: payload.advertisingChannel, intakeChannel: payload.intakeChannel } },
+        extendedProperties: { private: { source: "vershina-manager-calc", kind: payload.reminderPolicy, createdAt: createdAt.toISOString(), cityId: payload.cityId ?? "unknown", advertisingChannel: payload.advertisingChannel, intakeChannel: payload.intakeChannel } },
         location: payload.location,
         ...calendarEventOptions(payload.reminderPolicy, Deno.env.get("GOOGLE_CALENDAR_COLOR_ID") || "7"),
         start: { dateTime: payload.startDateTime, timeZone: payload.timeZone },
@@ -309,10 +330,11 @@ Deno.serve(async (request) => {
   try {
     const body = await request.json() as { action?: string; payload?: unknown };
     const payload = (body.payload && typeof body.payload === "object" ? body.payload : {}) as Record<string, unknown>;
-    if (body.action === "pricing.get") return response(origin, 200, { ok: true, data: await getPricing(payload.cityId === undefined ? undefined : validateCityId(payload.cityId)) });
-    if (body.action === "pricing.coefficients") return response(origin, 200, { ok: true, data: await getCityCoefficients() });
-    if (body.action === "pricing.settings.get") return response(origin, 200, { ok: true, data: await getPricingSnapshot(validatePricingCityId(payload.cityId)) });
-    if (body.action === "pricing.settings.save") return response(origin, 200, { ok: true, data: await savePricing(payload) });
+    if (body.action === "cities.get") return response(origin, 200, { ok: true, data: await getCityDirectory() });
+    if (body.action === "pricing.get") return response(origin, 200, { ok: true, data: await getPricing(payload.cityId === undefined ? undefined : validateCityId(cityIdFor(payload.cityId), await getCityDirectory())) });
+    if (body.action === "pricing.coefficients") return response(origin, 200, { ok: true, data: await getCityCoefficients(await getCityDirectory()) });
+    if (body.action === "pricing.settings.get") return response(origin, 200, { ok: true, data: await getPricingSnapshot(validatePricingCityId(cityIdFor(payload.cityId), await getCityDirectory())) });
+    if (body.action === "pricing.settings.save") return response(origin, 200, { ok: true, data: await savePricing(payload, await getCityDirectory()) });
     if (body.action === "calendar.create") {
       achievementsCache = null;
       return response(origin, 200, { ok: true, data: await createGoogleCalendarEvent(body.payload) });

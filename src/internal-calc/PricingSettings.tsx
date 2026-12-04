@@ -1,19 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, X } from "lucide-react";
-import { CITIES, MINIMUM_VISIT_PRICE, PRICING_GROUPS, cityPriceLabel, readPrice, setPrice, validatePricing, type CityCoefficients, type CityId, type PricingConfig, type PricingSnapshot } from "../../supabase/functions/_shared/pricing";
+import { MINIMUM_VISIT_PRICE, PRICING_GROUPS, cityPriceLabel, readPrice, setPrice, validatePricing, type CityCoefficients, type CityId, type DirectoryCity, type PricingConfig, type PricingSnapshot } from "../../supabase/functions/_shared/pricing";
 import { loadPricingSettings, saveCityPricing } from "./managerApi";
 
 const inputsFor = (pricing: PricingConfig) => Object.fromEntries(PRICING_GROUPS.flatMap((group) => group.fields.map((field) => [field.path.join("."), String(readPrice(pricing, field.path))])));
 const errorText = (error: unknown) => error instanceof Error ? error.message : "Не удалось выполнить запрос";
-const PRICING_CITIES = CITIES.filter((city) => city.id !== "unknown");
-
-export default function PricingSettings({ pin, initialCityId, onClose, onSaved, coefficients }: {
-  pin: string; initialCityId: CityId; onClose: () => void; onSaved: (cityId: CityId) => void; coefficients: CityCoefficients;
+export default function PricingSettings({ pin, initialCityId, cities, onClose, onSaved, coefficients }: {
+  pin: string; initialCityId: CityId; cities: DirectoryCity[]; onClose: () => void; onSaved: (cityId: CityId) => void; coefficients: CityCoefficients;
 }) {
-  const initialPricingCityId = initialCityId === "unknown" ? "sochi" : initialCityId;
+  const initialPricingCityId = cities.find(city => city.id === initialCityId)?.id ?? cities[0]?.id ?? "";
   const [cityId, setCityId] = useState<CityId>(initialPricingCityId);
   const [sourceCity, setSourceCity] = useState<CityId>(initialPricingCityId);
-  const [targetCity, setTargetCity] = useState<CityId>(PRICING_CITIES.find((city) => city.id !== initialPricingCityId)!.id);
+  const [targetCity, setTargetCity] = useState<CityId>(cities.find(city => city.id !== initialPricingCityId)?.id ?? initialPricingCityId);
   const [snapshot, setSnapshot] = useState<PricingSnapshot | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -67,16 +65,17 @@ export default function PricingSettings({ pin, initialCityId, onClose, onSaved, 
       }
       const result = await saveCityPricing(pin, pin, cityId, validatePricing(pricing), snapshot.updatedAt);
       setSnapshot(result); setValues(inputsFor(result.pricing)); onSaved(cityId);
-      setMessage(`Цены сохранены: ${CITIES.find((city) => city.id === cityId)!.label}`);
+      setMessage(`Цены сохранены: ${cities.find(city => city.id === cityId)?.label ?? cityId}`);
     } catch (failure) { setError(errorText(failure)); }
     finally { setBusy(false); }
   };
 
   const copy = async () => {
     if (busy || loading || sourceCity === targetCity) return;
+    const sourceLabel = cities.find(city => city.id === sourceCity)?.label;
+    const targetLabel = cities.find(city => city.id === targetCity)?.label;
+    if (!sourceLabel || !targetLabel) return;
     if (dirty && !window.confirm("Несохранённые изменения не участвуют в копировании. Продолжить?")) return;
-    const sourceLabel = CITIES.find((city) => city.id === sourceCity)!.label;
-    const targetLabel = CITIES.find((city) => city.id === targetCity)!.label;
     if (!window.confirm(`Заменить ВСЕ цены города «${targetLabel}» сохранёнными ценами города «${sourceLabel}»?`)) return;
     setBusy(true); setError(""); setMessage("");
     try {
@@ -95,7 +94,7 @@ export default function PricingSettings({ pin, initialCityId, onClose, onSaved, 
       <p className="manager-section-note">Коэффициент города — отношение ставки генеральной уборки к общему прайсу. Другие ставки могут отличаться. Минимальная цена любого выезда — 6 000 ₽.</p>
       <label className="manager-pricing-city"><span>Настраиваем цены города</span><select disabled={busy} value={cityId} onChange={(event) => {
         if (!dirty || window.confirm("Сменить город без сохранения изменений?")) setCityId(event.target.value as CityId);
-      }}>{PRICING_CITIES.map((city) => <option key={city.id} value={city.id}>{cityPriceLabel(city, coefficients)}</option>)}</select></label>
+      }}>{cities.map((city) => <option key={city.id} value={city.id}>{cityPriceLabel(city, coefficients)}</option>)}</select></label>
       {loading && <p role="status"><LoaderCircle className="spin" size={18} /> Загрузка цен…</p>}
       {snapshot && !loading && <form noValidate onSubmit={save}>
         <p className="manager-section-note">{snapshot.inherited ? "Пока используется общий прайс. Сохранение создаст отдельные цены этого города." : "Используется сохранённый прайс этого города."}</p>
@@ -108,8 +107,8 @@ export default function PricingSettings({ pin, initialCityId, onClose, onSaved, 
         <button type="submit" className="manager-primary" disabled={busy || !dirty && !snapshot.inherited}>{busy ? "Сохраняем…" : "Сохранить цены города"}</button>
       </form>}
       <div className="manager-pricing-copy"><h3>Скопировать цены между городами</h3><p className="manager-section-note">Копируется весь сохранённый прайс. Несохранённые правки не копируются.</p><div className="manager-pricing-grid">
-        <label><span>Из города</span><select disabled={busy} value={sourceCity} onChange={(event) => setSourceCity(event.target.value as CityId)}>{PRICING_CITIES.map((city) => <option key={city.id} value={city.id}>{cityPriceLabel(city, coefficients)}</option>)}</select></label>
-        <label><span>В город</span><select disabled={busy} value={targetCity} onChange={(event) => setTargetCity(event.target.value as CityId)}>{PRICING_CITIES.map((city) => <option key={city.id} value={city.id}>{cityPriceLabel(city, coefficients)}</option>)}</select></label>
+        <label><span>Из города</span><select disabled={busy} value={sourceCity} onChange={(event) => setSourceCity(event.target.value as CityId)}>{cities.map((city) => <option key={city.id} value={city.id}>{cityPriceLabel(city, coefficients)}</option>)}</select></label>
+        <label><span>В город</span><select disabled={busy} value={targetCity} onChange={(event) => setTargetCity(event.target.value as CityId)}>{cities.map((city) => <option key={city.id} value={city.id}>{cityPriceLabel(city, coefficients)}</option>)}</select></label>
       </div><button type="button" className="manager-secondary" disabled={busy || loading || sourceCity === targetCity} onClick={copy}>Скопировать</button></div>
       {error && <div role="alert" className="manager-form-error">{error}<button type="button" className="manager-secondary" disabled={busy} onClick={() => { if (!dirty || window.confirm("Загрузить свежие цены без сохранения изменений?")) setReload((value) => value + 1); }}>Загрузить свежие цены</button></div>}
       {message && <p role="status" className="manager-status ok">{message}</p>}
