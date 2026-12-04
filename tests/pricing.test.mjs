@@ -302,6 +302,14 @@ test("API: PIN, изоляция городов, создание, обновл�
   const calendarEvents = [];
   const originalFetch = globalThis.fetch, originalDeno = globalThis.Deno;
   const rows = new Map([["default", { data: structuredClone(pricing), updated_at: "2026-01-01T00:00:00.000Z" }]]);
+  const directory = [
+    ...CITIES.filter(({ id }) => !["unknown", "saratov-engels", "volgograd-volzhsky"].includes(id)),
+    { id: "saratov", label: "Саратов", timeZone: "Europe/Saratov" },
+    { id: "volzhsky", label: "Волжский", timeZone: "Europe/Moscow" },
+    { id: "new-city", label: "Тестовый город", timeZone: "Asia/Omsk" },
+  ].map(({ id, label, timeZone }) => ({
+    id, name: label, timezone: timeZone, effective_status: id === "penza" ? "paused" : "active", accepts_orders: id !== "penza",
+  }));
   globalThis.Deno = {
     env: { get: (key) => ({ CALC_PIN: "test-pin", PRICING_ADMIN_PIN: "test-pin", SUPABASE_URL: "https://test.invalid", SUPABASE_SERVICE_ROLE_KEY: "test-key", GOOGLE_SERVICE_ACCOUNT_EMAIL: "test@example.invalid", GOOGLE_PRIVATE_KEY: testPrivateKey, GOOGLE_CALENDAR_ID: "test-calendar" })[key] },
     serve: (callback) => { handler = callback; },
@@ -317,6 +325,7 @@ test("API: PIN, изоляция городов, создание, обновл�
     }
     assert.equal(url.origin, "https://test.invalid");
     assert.equal(options.headers.apikey, "test-key");
+    if (url.pathname === "/rest/v1/crm_city_directory") return Response.json(directory);
     const id = url.searchParams.get("id")?.slice(3);
     if (method === "GET") return Response.json(id === undefined ? [...rows].map(([id, row]) => ({ id, ...row })) : rows.has(id) ? [rows.get(id)] : []);
     const body = JSON.parse(options.body);
@@ -336,6 +345,10 @@ test("API: PIN, изоляция городов, создание, обновл�
       return { status: result.status, ...await result.json() };
     };
     assert.equal((await request("pricing.get", undefined, { pin: "wrong" })).status, 401);
+    assert.equal((await request("cities.get", undefined, { pin: "wrong" })).status, 401);
+    const cities = (await request("cities.get")).data;
+    assert.equal(cities.find(city => city.id === "new-city").acceptsOrders, true);
+    assert.equal(cities.find(city => city.id === "penza").acceptsOrders, false);
     assert.equal((await request("pricing.get", undefined, { origin: "https://evil.invalid" })).status, 403);
     assert.deepEqual((await request("pricing.get")).data, pricing);
     const initialCoefficients = await request("pricing.coefficients");
@@ -356,7 +369,8 @@ test("API: PIN, изоляция городов, создание, обновл�
       assert.equal(city.inherited, true); assert.equal(city.updatedAt, null);
       assert.deepEqual(city.pricing, pricing);
       assert.deepEqual((await request("pricing.get", { cityId })).data, pricing);
-      assert.equal(initialCoefficients.data[cityId], 1);
+      const canonicalId = cityId === "saratov-engels" ? "saratov" : cityId === "volgograd-volzhsky" ? "volzhsky" : cityId;
+      assert.equal(initialCoefficients.data[canonicalId], 1);
     }
     assert.equal((await request("pricing.get", { cityId: "moscow" })).status, 400);
     assert.equal((await request("pricing.settings.get", { cityId: "moscow" })).status, 400);
@@ -414,5 +428,15 @@ test("API: PIN, изоляция городов, создание, обновл�
     assert.equal(calendarEvents[3].start.timeZone, "Europe/Saratov");
     assert.equal(calendarEvents[3].extendedProperties.private.advertisingChannel, "Яндекс Услуги");
     assert.ok(calendarEvents[3].description.includes("Рекламный канал: Яндекс Услуги"));
+    assert.equal(calendarEvents[3].extendedProperties.private.cityId, "saratov");
+    for (const reminderPolicy of ["order", "none", "followUp"]) {
+      const paused = await request("calendar.create", { ...followUp, cityId: "penza", reminderPolicy });
+      assert.equal(paused.status, 400);
+      assert.match(paused.error, /не принимает заказы/);
+    }
+    assert.equal(calendarEvents.length, 4);
+    assert.deepEqual((await request("pricing.get", { cityId: "new-city" })).data, pricing);
+    assert.equal((await request("calendar.create", { ...followUp, cityId: "new-city" })).status, 200);
+    assert.equal(calendarEvents[4].start.timeZone, "Asia/Omsk");
   } finally { globalThis.fetch = originalFetch; globalThis.Deno = originalDeno; }
 });

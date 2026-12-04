@@ -42,12 +42,14 @@ export const CITIES = [
   { id: "cheboksary", label: "Чебоксары", timeZone: "Europe/Moscow" },
 ] as const;
 
-export type CityId = (typeof CITIES)[number]["id"];
+export type CityId = string;
+export type DirectoryCity = { id: CityId; label: string; timeZone: string; status: string; acceptsOrders: boolean };
+export const unknownCity: DirectoryCity = { ...CITIES[0], status: "unknown", acceptsOrders: false };
 export type CityCoefficients = Partial<Record<CityId, number>>;
 export const MINIMUM_VISIT_PRICE = 6000;
 export const BASE_GENERAL_RATE = 230;
 
-export function cityPriceLabel(city: (typeof CITIES)[number], coefficients: CityCoefficients): string {
+export function cityPriceLabel(city: { id: CityId; label: string }, coefficients: CityCoefficients): string {
   const coefficient = coefficients[city.id];
   if (city.id === "unknown" || coefficient === undefined) return city.label;
   const rounded = Math.round(coefficient * 100) / 100;
@@ -55,10 +57,10 @@ export function cityPriceLabel(city: (typeof CITIES)[number], coefficients: City
   return `${city.label} ${approximate}×${rounded.toLocaleString("ru-RU", { maximumFractionDigits: 2 })}`;
 }
 
-export function cityPriceCoefficients(rows: ReadonlyArray<{ id: string; data: unknown }>): CityCoefficients {
+export function cityPriceCoefficients(rows: ReadonlyArray<{ id: string; data: unknown }>, cities: ReadonlyArray<{ id: CityId }> = CITIES): CityCoefficients {
   const base = readPrice(rows.find((row) => row.id === "default")?.data, ["cleaning", "general", "rate"]);
   if (!base || !Number.isFinite(base)) throw new Error("Общий тариф генеральной уборки должен быть положительным");
-  return Object.fromEntries(CITIES.map((city) => {
+  return Object.fromEntries(cities.map((city) => {
     const rate = readPrice(rows.find((row) => row.id === city.id)?.data, ["cleaning", "general", "rate"]) ?? base;
     if (!Number.isFinite(rate) || rate < 0) throw new Error("Некорректный городской тариф генеральной уборки");
     return [city.id, rate / base];
@@ -113,15 +115,15 @@ export const PRICING_GROUPS: PricingGroup[] = [
   ]) },
 ];
 
-export function validateCityId(value: unknown): CityId {
-  if (typeof value !== "string" || !CITIES.some((city) => city.id === value)) {
+export function validateCityId(value: unknown, cities: ReadonlyArray<{ id: CityId }> = CITIES): CityId {
+  if (typeof value !== "string" || !cities.some((city) => city.id === value)) {
     throw new Error("Выберите город из списка");
   }
   return value as CityId;
 }
 
-export function validatePricingCityId(value: unknown): PricingCityId {
-  const cityId = validateCityId(value);
+export function validatePricingCityId(value: unknown, cities: ReadonlyArray<{ id: CityId }> = CITIES): PricingCityId {
+  const cityId = validateCityId(value, cities);
   if (cityId === "unknown") throw new Error("Для города «Не определен» отдельный прайс не настраивается");
   return cityId;
 }
