@@ -1,0 +1,64 @@
+.winter-cover {
+  position:relative; isolation:isolate; overflow:hidden; color:#1b2221;
+  background:radial-gradient(ellipse at 68% 15%, #efd0a85e, transparent 46%),
+    radial-gradient(ellipse at 0% 15%, #eed6bb75, transparent 52%),
+    radial-gradient(ellipse at 85% 100%, #f6e1ca, transparent 48%), #fcf8f2;
+}
+.winter-cover .winter-container { position:relative; max-width:1440px; }
+.winter-lights { position:absolute; top:49px; left:0; width:74%; min-width:570px; height:76px; z-index:-1; pointer-events:none; }
+.winter-lights-right { display:none; }
+.winter-cover::before, .winter-cover::after {
+  content:""; position:absolute; z-index:1; pointer-events:none;
+  background:url("/images/newyear-corner.webp") right bottom / contain no-repeat;
+  aspect-ratio:2 / 1;
+}
+.winter-cover::before { left:-1.7rem; bottom:-.85rem; width:clamp(8rem,17vw,14rem); opacity:.74; transform:scaleX(-1); }
+.winter-cover::after { right:-1.5rem; bottom:-.85rem; width:clamp(10rem,25vw,22rem); }
+.winter-sprig { position:absolute; pointer-events:none; z-index:-1; top:76px; right:-2rem; width:11rem; height:auto; }
+.winter-spread { display:grid; gap:1.5rem; padding:4rem 0 3.75rem; }
+.winter-brand { color:#096248; font-size:.78rem; font-weight:700; letter-spacing:.22em; text-transform:uppercase; }
+.winter-brand::after { content:""; display:block; width:2.4rem; height:1px; background:#ab854b; margin:.6rem 0; }
+.winter-rubric { display:flex; align-items:center; gap:.5rem; color:#654715; font-size:.9rem; font-weight:600; }
+.winter-rubric svg { color:#946316; }
+.winter-closing-title { font-family:Georgia,"Times New Roman",serif; font-weight:400; }
+.winter-closing-title em { color:#126651; font-weight:normal; }
+.winter-story { container-type:inline-size; }
+.winter-title { margin:1.05rem 0; font-size:clamp(3.2rem,19cqw,7.3rem); font-weight:700; line-height:.9; letter-spacing:-.067em; }
+.winter-title span { color:#096248; }
+.winter-title em { display:block; margin-top:.15em; color:#096248; font:600 .61em/.98 Caveat,Georgia,serif; letter-spacing:0; white-space:nowrap; }
+.winter-intro { margin-top:1rem; max-width:32rem; color:#424846; line-height:1.55; }
+.winter-intro strong { display:block; margin-bottom:.2em; color:#1b2221; font-size:1.12em; }
+.winter-calc { font-weight:600; font-size:.86rem; color:#11644f; border-bottom:1px solid #acbdad; padding:.25rem 0; }
+.winter-postcard { min-width:0; margin:.35rem 0 0; }
+.winter-print { position:relative; border-radius:1.5rem; box-shadow:0 20px 46px #8154242b; }
+.winter-photo { display:block; width:100%; height:auto; aspect-ratio:1; object-fit:cover; object-position:50% 57%; border-radius:inherit; }
+.winter-postcard figcaption { margin-top:1.85rem; text-align:center; color:#685e50; font-size:.62rem; font-weight:600; letter-spacing:.13em; text-transform:uppercase; }
+.winter-postcard figcaption span { padding:0 .45rem; color:#ab8a54; }
+.winter-details { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); border-top:1px solid #d8cebb; padding-top:.85rem; gap:.6rem; }
+.winter-details dt { font-size:1.55rem; font-weight:700; }
+.winter-details dd { margin-top:.2rem; color:#506057; font-size:.72rem; }
+@media(min-width:900px) {
+  .winter-spread { grid-template-columns:1.025fr 1fr; column-gap:clamp(2.5rem,5vw,5rem); row-gap:1.6rem; align-content:center; padding:4.7rem 0 3rem; }
+  /* Both spans meet under the fir, using the same cached image. */
+  .winter-lights { top:43px; width:calc(50% + 12px); min-width:0; height:clamp(85px,8vw,135px); }
+  .winter-lights-right { display:block; left:auto; right:0; transform:scaleX(-1); }
+  .winter-cover::before { left:-2.25rem; bottom:-1.6rem; }
+  .winter-cover::after { right:-2rem; bottom:-1.5rem; }
+  .winter-sprig { top:74px; left:50%; right:auto; width:clamp(15.5rem,29vw,25rem); transform:translateX(-87%); }
+  .winter-story { align-self:end; }
+  .winter-details { align-self:start; }
+  .winter-postcard { grid-column:2; grid-row:1 / 3; align-self:center; margin:0; }
+  .winter-print { border-radius:2rem; }
+  .winter-photo { aspect-ratio:5 / 6; }
+}
+
+
+/* Keep the existing layout and order controls for upholstery cleaning. */
+.dry-winter .winter-lights { top:0; }
+.dry-winter .winter-sprig { top:26px; }
+.dry-winter .hero-grid { position:relative; }
+.dry-winter .winter-rubric { margin:.6rem 0 0; }
+.dry-winter .hero-copy { position:relative; z-index:1; }
+.dry-winter .hero h1, .dry-winter h1 { color:#1b2221; }
+.dry-winter .hero-lead { color:#424846; }
+.dry-winter .photo-frame > img.winter-photo { object-position:50% 48%; }

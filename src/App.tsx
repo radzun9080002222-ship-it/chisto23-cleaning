@@ -1,3 +1,6 @@
+import { TreePine } from "lucide-react";
+import { isNewYearTheme } from "./siteTheme";
+import "./newyear.css";
 import {
   ArrowDownRight,
   Check,
@@ -106,12 +109,21 @@ export default function App() {
       </header>
 
       <main>
-        <section className="hero" aria-labelledby="hero-title">
-          <div className="hero-orb hero-orb-one" />
-          <div className="hero-orb hero-orb-two" />
+        <section className={isNewYearTheme ? "hero winter-cover dry-winter" : "hero"} data-site-theme={isNewYearTheme ? "newyear-v2" : "standard-v1"} aria-labelledby="hero-title">
+          {isNewYearTheme ? (
+            <>
+              <img className="winter-lights" src="/images/newyear-lights.webp" alt="" width={1080} height={178} decoding="async" />
+              <img className="winter-lights winter-lights-right" src="/images/newyear-lights.webp" alt="" width={1080} height={178} decoding="async" />
+              <img className="winter-sprig" src="/images/newyear-sprig.webp" alt="" width={600} height={334} decoding="async" />
+            </>
+          ) : (<>
+            <div className="hero-orb hero-orb-one" />
+            <div className="hero-orb hero-orb-two" />
+          </>)}
           <div className="container-x hero-grid">
             <div className="hero-copy">
               <div className="eyebrow"><span /> Химчистка мебели в Сочи на дому</div>
+              {isNewYearTheme && <p className="winter-rubric"><TreePine size={18} aria-hidden="true" /> Химчистка к Новому году</p>}
               <h1 id="hero-title">
                 Дома —<br />
                 <em>по чистоте<span>.</span></em>
@@ -138,7 +150,15 @@ export default function App() {
 
             <div className="hero-visual">
               <div className="photo-frame">
-                <img src="/images/hero-po-chistote.jpg" alt="Светлый диван после профессиональной химчистки на дому" />
+                {isNewYearTheme ? (
+                  <img className="winter-photo" src="/images/newyear-living-room-1120.webp"
+                    srcSet="/images/newyear-living-room-560.webp 560w, /images/newyear-living-room-840.webp 840w, /images/newyear-living-room-1120.webp 1120w"
+                    sizes="(min-width: 1000px) 600px, (min-width: 820px) 52vw, calc(100vw - 32px)"
+                    width={1120} height={1344} fetchPriority="high"
+                    alt="Чистый светлый диван в новогодней гостиной с видом на Зимний театр в Сочи. Иллюстрация" />
+                ) : (
+                  <img src="/images/hero-po-chistote.jpg" alt="Светлый диван после профессиональной химчистки на дому" />
+                )}
                 <div className="photo-badge">
                   <span className="status-dot" />
                   <div><strong>Можно сегодня</strong><small>ответим за 5 минут</small></div>
