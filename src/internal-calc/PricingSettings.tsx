@@ -3,7 +3,10 @@ import { LoaderCircle, X } from "lucide-react";
 import { MINIMUM_VISIT_PRICE, PRICING_GROUPS, cityPriceLabel, readPrice, setPrice, validatePricing, type CityCoefficients, type CityId, type DirectoryCity, type PricingConfig, type PricingSnapshot } from "../../supabase/functions/_shared/pricing";
 import { loadPricingSettings, saveCityPricing } from "./managerApi";
 
+// The API still expects the old fields when saving an existing city price list.
+const hiddenFields = new Set(["dry.carpet", "special.remoteTrip"]);
 const inputsFor = (pricing: PricingConfig) => Object.fromEntries(PRICING_GROUPS.flatMap((group) => group.fields.map((field) => [field.path.join("."), String(readPrice(pricing, field.path))])));
+const fieldLabel = (label: string) => label === "Дополнительный санузел" ? "Санузел" : label === "Выезд только на кухню" ? "Кухня" : label;
 const errorText = (error: unknown) => error instanceof Error ? error.message : "Не удалось выполнить запрос";
 export default function PricingSettings({ pin, initialCityId, cities, onClose, onSaved, coefficients }: {
   pin: string; initialCityId: CityId; cities: DirectoryCity[]; onClose: () => void; onSaved: (cityId: CityId) => void; coefficients: CityCoefficients;
@@ -99,9 +102,9 @@ export default function PricingSettings({ pin, initialCityId, cities, onClose, o
       {snapshot && !loading && <form noValidate onSubmit={save}>
         <p className="manager-section-note">{snapshot.inherited ? "Пока используется общий прайс. Сохранение создаст отдельные цены этого города." : "Используется сохранённый прайс этого города."}</p>
         <fieldset disabled={busy} className="manager-pricing-fields">
-          {PRICING_GROUPS.map((group, index) => <details key={group.title} open={index === 0}><summary>{group.title}</summary><div className="manager-pricing-grid">{group.fields.map((field) => {
+          {PRICING_GROUPS.map((group, index) => <details key={group.title} open={index === 0}><summary>{group.title}</summary><div className="manager-pricing-grid">{group.fields.filter((field) => !hiddenFields.has(field.path.join("."))).map((field) => {
             const key = field.path.join(".");
-            return <label key={key}><span>{field.label}</span><input aria-label={field.label} type="number" required min={field.path[field.path.length - 1] === "minimum" ? MINIMUM_VISIT_PRICE : 0} max={10000000} step="0.01" value={values[key] ?? ""} onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))} /></label>;
+            return <label key={key}><span>{fieldLabel(field.label)}</span><input aria-label={fieldLabel(field.label)} type="number" required min={field.path[field.path.length - 1] === "minimum" ? MINIMUM_VISIT_PRICE : 0} max={10000000} step="0.01" value={values[key] ?? ""} onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))} /></label>;
           })}</div></details>)}
         </fieldset>
         <button type="submit" className="manager-primary" disabled={busy || !dirty && !snapshot.inherited}>{busy ? "Сохраняем…" : "Сохранить цены города"}</button>
