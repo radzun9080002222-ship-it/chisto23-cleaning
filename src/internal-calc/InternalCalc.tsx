@@ -26,8 +26,8 @@ import { followUpSlot } from "../../supabase/functions/_shared/followUp";
 import { calculateDefaultExpenses } from "./expenses";
 import { calculateOrderTotal, calculateClientPrice } from "./orderTotal";
 import { buildBrigadierEstimate, buildOrderSummary } from "./estimateText";
-import { buildWindowLines } from "./windows";
-import { CLEANING_LABELS, cleaningTariff, cleaningLabel, includesWindows, type CleaningType } from "./cleaning";
+import { buildWindowLines, windowUnitPrice } from "./windows";
+import { CLEANING_LABELS, GLASS_TYPES, cleaningTariff, cleaningLabel, includesWindows, type CleaningType, type GlassType } from "./cleaning";
 import {
   createCalendarEvent,
   loadPricing,
@@ -45,6 +45,22 @@ const CLEANING_DURATION: Record<CleaningType, { label: string; calendarHours: nu
   repair: { label: "6–8 часов", calendarHours: 8 },
   facadeGeneral: { label: "6–8 часов", calendarHours: 8 },
   allInclusive: { label: "6–8 часов", calendarHours: 8 },
+};
+
+const remoteTripRate = 20;
+const defaultClient = {
+  date: "",
+  time: "",
+  name: "",
+  phone: "",
+  address: "",
+  floor: "",
+  apartment: "",
+  entrance: "",
+  intercom: "",
+  advertisingChannel: "Яндекс Директ",
+  intakeChannel: "Телефон",
+  note: "",
 };
 
 const HOURS = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0"));
@@ -137,7 +153,6 @@ const DRY_CLEANING = [
   { id: "pouf", label: "Пуфик", unit: "шт." },
   { id: "chair", label: "Стул", unit: "шт." },
   { id: "rug", label: "Ковёр", unit: "м²" },
-  { id: "carpet", label: "Ковролин", unit: "м²" },
 ] as const;
 
 const fmt = (value: number) => `${Math.round(value).toLocaleString("ru-RU")} ₽`;
@@ -328,10 +343,11 @@ function ManagerCalculator({ pin }: { pin: string }) {
   const [type, setType] = useState<CleaningType>("general");
   const [area, setArea] = useState(0);
   const [dirt, setDirt] = useState(1);
-  const [glassType, setGlassType] = useState<"standard" | "panoramic">("standard");
+  const [glassType, setGlassType] = useState<GlassType>("standard");
   const [windows, setWindows] = useState<CounterState>({});
   const [panoramicOverride, setPanoramicPrice] = useState<number | null>(null);
   const panoramicPrice = panoramicOverride ?? pricing.windows.panoramic.usual;
+  const [winterWindows, setWinterWindows] = useState(false);
   const [windowFilm, setWindowFilm] = useState(false);
   const [windowStickers, setWindowStickers] = useState(false);
   const [stickerPrice, setStickerPrice] = useState(0);
@@ -340,7 +356,7 @@ function ManagerCalculator({ pin }: { pin: string }) {
   const [bathroom, setBathroom] = useState(false);
   const [innerCabinets, setInnerCabinets] = useState(0);
   const [mold, setMold] = useState(false);
-  const [remoteTrip, setRemoteTrip] = useState(false);
+  const [remoteKm, setRemoteKm] = useState(0);
   const [kitchenOnly, setKitchenOnly] = useState(false);
   const [manualPrice, setManualPrice] = useState<number | null>(null);
   const [expenses, setExpenses] = useState<number | null>(null);
@@ -349,20 +365,7 @@ function ManagerCalculator({ pin }: { pin: string }) {
   const [leadCost, setLeadCost] = useState(0);
   const [taxPercent, setTaxPercent] = useState(0);
   const [showMarginSettings, setShowMarginSettings] = useState(false);
-  const [client, setClient] = useState({
-    date: "",
-    time: "",
-    name: "",
-    phone: "",
-    address: "",
-    floor: "",
-    apartment: "",
-    entrance: "",
-    intercom: "",
-    advertisingChannel: "",
-    intakeChannel: "",
-    note: "",
-  });
+  const [client, setClient] = useState(defaultClient);
   const [copied, setCopied] = useState(false);
   const [brigadierCopied, setBrigadierCopied] = useState(false);
   const [calendarStatus, setCalendarStatus] = useState<SendStatus>("idle");
@@ -454,7 +457,7 @@ function ManagerCalculator({ pin }: { pin: string }) {
     }
 
     lines.push(...buildWindowLines(WINDOWS, windows, pricing.windows, {
-      panoramicPrice, film: type === "repair" && windowFilm, stickers: windowStickers, stickerPrice,
+      panoramicPrice, winter: winterWindows, film: type === "repair" && windowFilm, stickers: windowStickers, stickerPrice,
     }));
 
     EXTRAS.forEach((item) => {
@@ -471,19 +474,23 @@ function ManagerCalculator({ pin }: { pin: string }) {
         lines.push({ label, brigadierLabel: label, sum: count * pricing.dry[item.id], group: "dry" });
       }
     });
-    if (bathroom) lines.push({ label: "Дополнительный санузел", brigadierLabel: "Дополнительный санузел", sum: pricing.special.bathroom, group: "other" });
+    if (bathroom) lines.push({ label: "Санузел", brigadierLabel: "Санузел", sum: pricing.special.bathroom, group: "other" });
     if (innerCabinets) {
       const label = `Шкафы внутри × ${innerCabinets}`;
       lines.push({ label, brigadierLabel: label, sum: innerCabinets * pricing.special.cabinet, group: "other" });
     }
     if (mold) lines.push({ label: "Обработка плесени", brigadierLabel: "Обработка плесени", sum: pricing.special.mold, group: "other" });
-    if (remoteTrip) lines.push({ label: "Удалённый выезд", brigadierLabel: "Удалённый выезд", sum: pricing.special.remoteTrip, group: "other" });
-    if (kitchenOnly) lines.push({ label: "Выезд только на кухню", brigadierLabel: "Выезд только на кухню", sum: pricing.special.kitchen, group: "other" });
+    if (remoteKm > 0) {
+      const label = `Удалённый выезд, ${remoteKm.toLocaleString("ru-RU", { maximumFractionDigits: 2 })} км`;
+      lines.push({ label: `${label} × ${remoteTripRate} ₽`, brigadierLabel: label,
+        sum: Math.round(remoteKm * remoteTripRate * 100) / 100, group: "other" });
+    }
+    if (kitchenOnly) lines.push({ label: "Кухня", brigadierLabel: "Кухня", sum: pricing.special.kitchen, group: "other" });
 
     const orderTotal = calculateOrderTotal(lines, minimum, area > 0);
     const dryTotal = lines.filter((line) => line.group === "dry").reduce((sum, line) => sum + line.sum, 0);
     return { lines, ...orderTotal, dryTotal, rate, minimum };
-  }, [area, bathroom, dirt, dry, extras, glassType, innerCabinets, kitchenOnly, mold, panoramicPrice, pricing, remoteTrip, type, windowFilm, windowStickers, stickerPrice, windows]);
+  }, [area, bathroom, dirt, dry, extras, glassType, innerCabinets, kitchenOnly, mold, panoramicPrice, pricing, remoteKm, type, winterWindows, windowFilm, windowStickers, stickerPrice, windows]);
 
   const finalTotal = calculateClientPrice(manualPrice, calculation.total);
   const hasManualPrice = manualPrice !== null && manualPrice !== calculation.total;
@@ -507,7 +514,7 @@ function ManagerCalculator({ pin }: { pin: string }) {
   const countSelected = (state: CounterState) => Object.values(state).filter((value) => value > 0).length;
   const extrasSum = EXTRAS.reduce((sum, item) => sum + (extras[item.id] || 0) * pricing.extras[item.id], 0);
   const extrasCount = countSelected(extras);
-  const specialCount = [bathroom, innerCabinets > 0, mold, remoteTrip, kitchenOnly].filter(Boolean).length;
+  const specialCount = [bathroom, innerCabinets > 0, mold, remoteKm > 0, kitchenOnly].filter(Boolean).length;
   const badgeText = (count: number, sum: number) => (count > 0 ? fmt(sum) : undefined);
   const sectionBadges: Record<SectionId, string | undefined> = {
     cleaning: area > 0 ? fmt(groupSum("cleaning")) : undefined,
@@ -524,9 +531,11 @@ function ManagerCalculator({ pin }: { pin: string }) {
     special: specialCount,
     summary: calculation.lines.length,
   };
-  const cleaningRateLabel = (item: CleaningType) => includesWindows(item)
-    ? `${pricing.cleaning[item].standardRate}–${pricing.cleaning[item].panoramicRate} ₽/м²`
-    : `${pricing.cleaning[item].rate} ₽/м²`;
+  const cleaningRateLabel = (item: CleaningType) => {
+    if (!includesWindows(item)) return `${pricing.cleaning[item].rate} ₽/м²`;
+    const rates = (Object.keys(GLASS_TYPES) as GlassType[]).map((option) => cleaningTariff(pricing, item, option).rate);
+    return `${Math.min(...rates)}–${Math.max(...rates)} ₽/м²`;
+  };
 
   const addressDetails = [
     client.address,
@@ -686,6 +695,7 @@ function ManagerCalculator({ pin }: { pin: string }) {
     setGlassType("standard");
     setWindows({});
     setPanoramicPrice(null);
+    setWinterWindows(false);
     setWindowFilm(false);
     setWindowStickers(false);
     setStickerPrice(0);
@@ -694,7 +704,7 @@ function ManagerCalculator({ pin }: { pin: string }) {
     setBathroom(false);
     setInnerCabinets(0);
     setMold(false);
-    setRemoteTrip(false);
+    setRemoteKm(0);
     setKitchenOnly(false);
     setManualPrice(null);
     setExpenses(null);
@@ -703,7 +713,7 @@ function ManagerCalculator({ pin }: { pin: string }) {
     setLeadCost(0);
     setTaxPercent(0);
     setShowMarginSettings(false);
-    setClient({ date: "", time: "", name: "", phone: "", address: "", floor: "", apartment: "", entrance: "", intercom: "", advertisingChannel: "", intakeChannel: "", note: "" });
+    setClient(defaultClient);
     setCopied(false);
     setBrigadierCopied(false);
     setCalendarStatus("idle");
@@ -760,8 +770,11 @@ function ManagerCalculator({ pin }: { pin: string }) {
               <div className="mc-segment" role="group" aria-label="Тип остекления">
                 <span>Тип остекления</span>
                 <div>
-                  <button type="button" aria-pressed={glassType === "standard"} className={glassType === "standard" ? "active" : ""} onClick={() => setGlassType("standard")}>Стандартные окна · {pricing.cleaning[type].standardRate} ₽/м²</button>
-                  <button type="button" aria-pressed={glassType === "panoramic"} className={glassType === "panoramic" ? "active" : ""} onClick={() => setGlassType("panoramic")}>Панорамные окна · {pricing.cleaning[type].panoramicRate} ₽/м²</button>
+                  {(Object.keys(GLASS_TYPES) as GlassType[]).map((option) => (
+                    <button key={option} type="button" aria-pressed={glassType === option} className={glassType === option ? "active" : ""} onClick={() => setGlassType(option)}>
+                      {GLASS_TYPES[option]} · {cleaningTariff(pricing, type, option).rate} ₽/м²
+                    </button>
+                  ))}
                 </div>
               </div>
             )}
@@ -790,15 +803,20 @@ function ManagerCalculator({ pin }: { pin: string }) {
           <Section id="windows" index="02" title="Окна" badge={sectionBadges.windows} open={openSections.windows} onToggle={() => toggleSection("windows")}>
             <div className="mc-rows mc-rows-grid">
               {WINDOWS.map((item) => {
-                const price = item.id === "panoramic" ? panoramicPrice : pricing.windows[item.id].usual;
+                const basePrice = item.id === "panoramic" ? panoramicPrice : pricing.windows[item.id].usual;
+                const price = windowUnitPrice(basePrice, winterWindows).toLocaleString("ru-RU", { maximumFractionDigits: 2 });
                 return (
                   <PriceRow key={item.id} label={item.label} value={windows[item.id] || 0} onChange={(value) => updateCounter(setWindows, item.id, value)}>
                     {item.id === "panoramic"
-                      ? <label className="mc-unit-price"><input aria-label="Цена панорамной створки" type="number" inputMode="numeric" min={0} step={100} value={panoramicPrice || ""} onChange={(event) => setPanoramicPrice(Math.max(0, Number(event.target.value) || 0))} /><span>₽ / {item.unit}</span></label>
-                      : <small>{fmt(price)} / {item.unit}</small>}
+                      ? <><label className="mc-unit-price"><input aria-label="Цена панорамной створки" type="number" inputMode="numeric" min={0} step={100} value={panoramicPrice || ""} onChange={(event) => setPanoramicPrice(Math.max(0, Number(event.target.value) || 0))} /><span>₽ / {item.unit}</span></label>
+                        {winterWindows && <small>Зимой {price} ₽ / {item.unit}</small>}</>
+                      : <small>{price} ₽ / {item.unit}</small>}
                   </PriceRow>
                 );
               })}
+            </div>
+            <div className="mc-toggles single">
+              <Toggle checked={winterWindows} onChange={setWinterWindows} title="Зимний режим" note="−35% на мойку окон" />
             </div>
             <div className="mc-window-stickers">
               <Toggle checked={windowStickers} onChange={setWindowStickers} title="С наклейками" note="Доплата за каждую выбранную створку" />
@@ -830,14 +848,21 @@ function ManagerCalculator({ pin }: { pin: string }) {
 
           <Section id="special" index="05" title="Особые условия" badge={sectionBadges.special} open={openSections.special} onToggle={() => toggleSection("special")}>
             <div className="mc-toggles">
-              <Toggle checked={bathroom} onChange={setBathroom} title="Дополнительный санузел" note={fmt(pricing.special.bathroom)} />
+              <Toggle checked={bathroom} onChange={setBathroom} title="Санузел" note={fmt(pricing.special.bathroom)} />
               <div className={`mc-toggle mc-toggle-counter${innerCabinets > 0 ? " on" : ""}`}>
                 <span className="mc-toggle-text"><strong>Шкафы внутри</strong><small>{fmt(pricing.special.cabinet)} / шт.</small></span>
                 <Counter label="Шкафы внутри" value={innerCabinets} onChange={setInnerCabinets} />
               </div>
               <Toggle checked={mold} onChange={setMold} title="Обработка плесени" note={fmt(pricing.special.mold)} />
-              <Toggle checked={remoteTrip} onChange={setRemoteTrip} title="Удалённый выезд" note={fmt(pricing.special.remoteTrip)} />
-              <Toggle checked={kitchenOnly} onChange={setKitchenOnly} title="Выезд только на кухню" note={fmt(pricing.special.kitchen)} />
+              <div className={`mc-toggle mc-toggle-counter${remoteKm > 0 ? " on" : ""}`}>
+                <span className="mc-toggle-text"><strong>Удалённый выезд</strong><small>{remoteTripRate} ₽ / км</small></span>
+                <label className="mc-unit-price"><input aria-label="Расстояние выезда, км" type="number" inputMode="decimal" min={0} step={0.01} placeholder="0" value={remoteKm || ""}
+                  onChange={(event) => {
+                    const value = event.target.valueAsNumber;
+                    setRemoteKm(Number.isFinite(value) && value > 0 ? value : 0);
+                  }} /><span>км</span></label>
+              </div>
+              <Toggle checked={kitchenOnly} onChange={setKitchenOnly} title="Кухня" note={fmt(pricing.special.kitchen)} />
             </div>
           </Section>
         </div>

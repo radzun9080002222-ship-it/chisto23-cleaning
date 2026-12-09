@@ -23,6 +23,11 @@ test("Окна: единый тариф, ручная панорама, накл
   assert.match(stickers[2].label, /С наклейками: 3 шт. × 300 ₽/);
   const film = buildWindowLines(items, counts, prices, { ...options, film: true, stickers: true });
   assert.deepEqual(film.map((line) => line.sum), [2000, 2400, 900], "Плёнка не удваивает отдельную доплату за наклейки");
+  const winter = buildWindowLines(items, counts, prices, { ...options, winter: true, stickers: true });
+  assert.deepEqual(winter.map((line) => line.sum), [650, 780, 900]);
+  assert.match(winter[0].label, /Стандартная створка × 2/);
+  const winterWithFilm = buildWindowLines(items, counts, prices, { ...options, winter: true, film: true, stickers: true });
+  assert.deepEqual(winterWithFilm.map((line) => line.sum), [1300, 1560, 900]);
   assert.deepEqual(buildWindowLines(items, {}, prices, { ...options, stickers: true }), []);
   const free = buildWindowLines(items, counts, prices, { ...options, stickers: true, stickerPrice: 0 });
   assert.equal(free[2].sum, 0);
@@ -38,7 +43,13 @@ test("Новая уборка с окнами: ставки, остеклени�
     allInclusive: { standardRate: 410, panoramicRate: 500, minimum: 6000 },
   } };
   assert.deepEqual(Object.keys(CLEANING_LABELS), ["wet", "general", "repair", "facadeGeneral", "allInclusive"]);
-  for (const [type, glass, rate] of [["wet", "standard", 150], ["general", "standard", 230], ["repair", "standard", 280], ["facadeGeneral", "standard", 370], ["facadeGeneral", "panoramic", 450], ["allInclusive", "standard", 410], ["allInclusive", "panoramic", 500]]) {
+  for (const [type, glass, rate] of [
+    ["wet", "standard", 150], ["wet", "standardWinter", 150], ["general", "standard", 230], ["repair", "standard", 280],
+    ["facadeGeneral", "standard", 370], ["facadeGeneral", "panoramic", 450],
+    ["facadeGeneral", "standardWinter", 340], ["facadeGeneral", "panoramicWinter", 420],
+    ["allInclusive", "standard", 410], ["allInclusive", "panoramic", 500],
+    ["allInclusive", "standardWinter", 380], ["allInclusive", "panoramicWinter", 470],
+  ]) {
     const tariff = cleaningTariff(tariffs, type, glass);
     assert.equal(tariff.rate, rate);
     assert.equal(calculateOrderTotal([{ sum: 60 * tariff.rate }], tariff.minimum, true).total, 60 * rate);
@@ -48,6 +59,7 @@ test("Новая уборка с окнами: ставки, остеклени�
   assert.equal(includesWindows("facadeGeneral"), true);
   assert.equal(includesWindows("allInclusive"), true);
   assert.equal(cleaningLabel("facadeGeneral", "panoramic"), "Фасадная генеральная с окнами (панорамные окна)");
+  assert.equal(cleaningLabel("allInclusive", "standardWinter"), "Всё включено (стандартные окна зима)");
   assert.equal(cleaningLabel("wet", "panoramic"), "Влажная уборка");
 });
 
